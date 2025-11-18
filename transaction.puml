@@ -1,0 +1,125 @@
+@startuml
+title 스프링 트랜잭션 핵심 관계도
+
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam linetype ortho
+left to right direction
+
+' ------------------------------------------------
+' 1. 선언 (AOP Entry)
+' ------------------------------------------------
+package "1 선언 (AOP Entry)" {
+  class Transactional <<annotation>>
+
+  interface MethodInvocation
+
+  class TransactionInterceptor {
+    + invoke(invocation: MethodInvocation)
+    - invokeWithinTransaction(method, targetClass, callback)
+  }
+
+  class Proxy <<Spring AOP Proxy>>
+}
+
+Transactional --> TransactionInterceptor : 메타정보 제공
+Proxy --> TransactionInterceptor : 메서드 호출 위임
+Proxy --> MethodInvocation : 메서드/인자 캡슐화
+TransactionInterceptor --> MethodInvocation : invocation.proceed()
+
+' ------------------------------------------------
+' 3. 정의 & 상태 (Definition & Status)
+' ------------------------------------------------
+package "3 정의 & 상태" {
+  interface TransactionDefinition {
+    + getPropagationBehavior()
+    + getIsolationLevel()
+    + isReadOnly()
+    + getTimeout()
+  }
+
+  interface TransactionAttribute {
+    + rollbackOn(ex: Throwable): boolean
+  }
+
+  class TransactionStatus {
+    + isNewTransaction()
+    + isRollbackOnly()
+    + setRollbackOnly()
+    + hasSavepoint()
+  }
+
+  class TransactionInfo {
+    - TransactionAttribute txAttr
+    - TransactionStatus txStatus
+    - String joinpointIdentification
+  }
+
+  enum Propagation
+  enum Isolation
+}
+
+TransactionAttribute -|> TransactionDefinition
+TransactionDefinition ..> Propagation
+TransactionDefinition ..> Isolation
+
+TransactionInterceptor --> TransactionAttribute : @Transactional 메타정보 해석
+TransactionInterceptor --> TransactionInfo : 트랜잭션 실행 컨텍스트 생성
+
+' ------------------------------------------------
+' 2. 실행 (트랜잭션 관리자)
+' ------------------------------------------------
+package "2 실행 (트랜잭션 관리자)" {
+  interface PlatformTransactionManager {
+    + getTransaction(def: TransactionDefinition): TransactionStatus
+    + commit(status: TransactionStatus)
+    + rollback(status: TransactionStatus)
+  }
+
+  class DataSourceTransactionManager
+  class JpaTransactionManager
+}
+
+TransactionInterceptor --> PlatformTransactionManager : getTransaction()/commit()/rollback()
+PlatformTransactionManager --> TransactionStatus : 트랜잭션 상태 생성/관리
+
+DataSourceTransactionManager -|> PlatformTransactionManager
+JpaTransactionManager -|> PlatformTransactionManager
+
+' ------------------------------------------------
+' 4. 컨텍스트 (ThreadLocal)
+' ------------------------------------------------
+package "4 컨텍스트 (ThreadLocal)" {
+  class TransactionSynchronizationManager {
+    - ThreadLocal resources
+    - ThreadLocal synchronizations
+    - ThreadLocal actualTransactionActive
+    + isActualTransactionActive()
+    + bindResource(key, holder)
+    + unbindResource(key)
+    + initSynchronization()
+    + registerSynchronization(sync: TransactionSynchronization)
+    + clearSynchronization()
+  }
+
+  interface TransactionSynchronization {
+    + beforeCommit(readOnly: boolean)
+    + beforeCompletion()
+    + afterCommit()
+    + afterCompletion(status: int)
+  }
+}
+
+PlatformTransactionManager --> TransactionSynchronizationManager : 리소스 바인딩/정리
+TransactionSynchronizationManager --> TransactionSynchronization : 콜백 등록/호출
+
+' ------------------------------------------------
+' 흐름 요약
+' ------------------------------------------------
+' 1. Proxy가 메서드 호출을 TransactionInterceptor로 위임
+' 2. TransactionInterceptor가 TransactionAttribute 읽고,
+'    PlatformTransactionManager를 통해 TransactionStatus/TransactionInfo 생성
+' 3. 트랜잭션 동안 TSM(ThreadLocal)에 컨텍스트/리소스/동기화 콜백 기록
+' 4. 정상/예외 종료 시 TM이 commit()/rollback(), TSM이 콜백/리소스 정리
+
+@enduml
